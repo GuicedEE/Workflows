@@ -18,6 +18,9 @@ on:
         type: string
         default: 'false'
     secrets:
+      GUICEDNET_PUBLISH_CONFIG:
+        required: false
+        description: 'Scoped private publishing credentials for guiced.net'
       USERNAME:
         required: true
         description: 'Username for Github'
@@ -157,6 +160,77 @@ jobs:
       - name: Build
         run:
           mvn -B deploy --file ${{inputs.baseDir}}pom.xml -U ${{inputs.publishToCentral == 'true' && '-Dcentral.publishing.skip=false -Dmaven.deploy.skip=true' || ' '}} -Dmaven.test.failure.ignore=true
+      - name: Publish additionally to guiced.net
+        if: ${{ github.event.repository.private == false }}
+        env:
+          GUICEDNET_PUBLISH_CONFIG: ${{ secrets.GUICEDNET_PUBLISH_CONFIG }}
+          GUICEDNET_POM: ${{ format('{0}pom.xml', inputs.baseDir) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${GUICEDNET_PUBLISH_CONFIG:-}" ]; then
+            echo "guiced.net publication not configured for this repository; existing deployment is unchanged."
+            exit 0
+          fi
+          umask 077
+          work=$(mktemp -d "${RUNNER_TEMP}/guicednet.XXXXXX")
+          host=guicednet-ci@164.90.236.114
+          cleanup() {
+            ssh -S "$work/ssh" -O exit "$host" >/dev/null 2>&1 || true
+            rm -f "$work/key" "$work/known_hosts" "$work/settings.xml" "$work/user" "$work/token"
+            rmdir "$work" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          python3 - "$work" <<'PYTHON'
+          import json, os, pathlib, sys, xml.etree.ElementTree as ET
+          work = pathlib.Path(sys.argv[1])
+          config = json.loads(os.environ['GUICEDNET_PUBLISH_CONFIG'])
+          for name in ('key', 'known_hosts', 'user', 'token'):
+              value = config[name]
+              if not isinstance(value, str) or not value.strip():
+                  raise SystemExit(f'Missing credential field: {name}')
+              (work / name).write_text(value + ('' if value.endswith('\n') else '\n'))
+          src = pathlib.Path.home() / '.m2/settings.xml'
+          if src.exists():
+              tree = ET.parse(src)
+              root = tree.getroot()
+          else:
+              root = ET.Element('settings')
+              tree = ET.ElementTree(root)
+          ns = root.tag.split('}')[0] + '}' if root.tag.startswith('{') else ''
+          if ns:
+              ET.register_namespace('', ns[1:-1])
+          servers = root.find(ns + 'servers')
+          if servers is None:
+              servers = ET.SubElement(root, ns + 'servers')
+          for existing in list(servers):
+              if existing.findtext(ns + 'id') == 'guicednet':
+                  servers.remove(existing)
+          server = ET.SubElement(servers, ns + 'server')
+          for key, value in [('id','guicednet'),('username','${env.MAVEN_GUICEDNET_USER}'),('password','${env.MAVEN_GUICEDNET_TOKEN}')]:
+              ET.SubElement(server, ns + key).text = value
+          tree.write(work / 'settings.xml', encoding='utf-8', xml_declaration=True)
+          PYTHON
+          unset GUICEDNET_PUBLISH_CONFIG
+          export MAVEN_GUICEDNET_USER=$(cat "$work/user")
+          export MAVEN_GUICEDNET_TOKEN=$(cat "$work/token")
+          echo "::add-mask::$MAVEN_GUICEDNET_TOKEN"
+          while IFS= read -r line; do
+            [ -z "$line" ] || echo "::add-mask::$line"
+          done < "$work/key"
+          port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+          ssh -F /dev/null -M -S "$work/ssh" -fNT -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ExitOnForwardFailure=yes -o ConnectTimeout=15 -i "$work/key" \
+            -L "127.0.0.1:$port:127.0.0.1:8085" "$host"
+          base="http://127.0.0.1:$port"
+          curl -fsS --max-time 15 "$base/health" >/dev/null
+          mvn -B -ntp -s "$work/settings.xml" deploy --file "$GUICEDNET_POM" -DskipTests=true \
+            -Dcentral.publishing.skip=true -Dmaven.deploy.skip=false \
+            "-DaltDeploymentRepository=guicednet::$base/releases" \
+            "-DaltReleaseDeploymentRepository=guicednet::$base/releases" \
+            "-DaltSnapshotDeploymentRepository=guicednet::$base/snapshots"
+
       - name: Wait for Central propagation
         if: ${{ inputs.publishToCentral == 'true' }}
         run: |
