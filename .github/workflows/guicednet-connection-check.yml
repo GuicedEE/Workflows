@@ -1,0 +1,56 @@
+name: Verify private guiced.net publishing connection
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify private connection and upload policy without publishing
+        env:
+          GUICEDNET_PUBLISH_CONFIG: ${{ secrets.GUICEDNET_PUBLISH_CONFIG }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "${RUNNER_TEMP}/guicednet-check.XXXXXX")
+          host=guicednet-ci@164.90.236.114
+          cleanup() {
+            ssh -S "$work/ssh" -O exit "$host" >/dev/null 2>&1 || true
+            rm -f "$work/key" "$work/known_hosts" "$work/user" "$work/token"
+            rmdir "$work" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          python3 - "$work" <<'PYTHON'
+          import json, os, pathlib, sys
+          work = pathlib.Path(sys.argv[1])
+          config = json.loads(os.environ['GUICEDNET_PUBLISH_CONFIG'])
+          for name in ('key', 'known_hosts', 'user', 'token'):
+              value = config[name]
+              if not isinstance(value, str) or not value.strip():
+                  raise SystemExit(f'Missing credential field: {name}')
+              (work / name).write_text(value + ('' if value.endswith('\n') else '\n'))
+          PYTHON
+          unset GUICEDNET_PUBLISH_CONFIG
+          user=$(cat "$work/user")
+          token=$(cat "$work/token")
+          echo "::add-mask::$token"
+          while IFS= read -r line; do
+            [ -z "$line" ] || echo "::add-mask::$line"
+          done < "$work/key"
+          port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+          ssh -F /dev/null -M -S "$work/ssh" -fNT -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ExitOnForwardFailure=yes -o ConnectTimeout=15 -i "$work/key" \
+            -L "127.0.0.1:$port:127.0.0.1:8085" "$host"
+          base="http://127.0.0.1:$port"
+          curl -fsS --max-time 15 "$base/health" >/dev/null
+          echo "Private validation gateway is healthy."
+          # The oversized declaration is rejected before any artifact bytes are accepted.
+          code=$(curl -sS --max-time 15 -u "$user:$token" -X PUT \
+            -H 'Content-Length: 104857601' --data-binary '' -o /dev/null -w '%{http_code}' \
+            "$base/snapshots/guiced/net/ci-connectivity-check/0.0.0-SNAPSHOT/ci-connectivity-check-0.0.0-SNAPSHOT.jar")
+          test "$code" = 413
+          echo "Scoped publisher authentication and upload size enforcement verified (HTTP $code). No artifact published."
