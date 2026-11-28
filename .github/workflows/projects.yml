@@ -155,6 +155,20 @@ jobs:
           repositories: >
             [
               {
+                "id": "guicednet-releases",
+                "name": "GuicedEE public Maven releases",
+                "url": "https://maven.guiced.net/releases/",
+                "releases": { "enabled": "true" },
+                "snapshots": { "enabled": "false" }
+              },
+              {
+                "id": "guicednet-snapshots",
+                "name": "GuicedEE public Maven snapshots",
+                "url": "https://maven.guiced.net/snapshots/",
+                "releases": { "enabled": "false" },
+                "snapshots": { "enabled": "true" }
+              },
+              {
                 "id": "packages",
                 "name": "packages",
                 "url": "https://maven.pkg.github.com/GuicedEE/Packages",
