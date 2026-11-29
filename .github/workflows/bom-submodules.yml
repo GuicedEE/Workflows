@@ -43,6 +43,7 @@ permissions:
   contents: write
   packages: write
 env:
+  GUICED_MAVEN: ${{ startsWith(github.repository, 'GuicedEE/') }}
   GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
   MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
   GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
@@ -172,18 +173,24 @@ jobs:
           maven_version: '4.0.0-rc-5'
           download_url_pattern: 'https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/4.0.0-rc-5/apache-maven-4.0.0-rc-5-bin.tar.gz'
       - name: Build
+        if: ${{ env.GUICED_MAVEN != 'true' || inputs.publishToCentral == 'true' }}
         run:
           mvn -B deploy --file ${{inputs.baseDir}}pom.xml -U ${{inputs.publishToCentral == 'true' && '-Dcentral.publishing.skip=false -Dmaven.deploy.skip=true' || ' '}} -Dmaven.test.failure.ignore=true
-      - name: Publish additionally to guiced.net
+      - name: Publish to maven.guiced.net
         if: ${{ github.event.repository.private == false }}
         env:
           GUICEDNET_PUBLISH_CONFIG: ${{ secrets.GUICEDNET_PUBLISH_CONFIG }}
           GUICEDNET_POM: ${{ format('{0}pom.xml', inputs.baseDir) }}
+          GUICED_MAVEN_REQUIRED: ${{ env.GUICED_MAVEN == 'true' && inputs.publishToCentral != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "${GUICEDNET_PUBLISH_CONFIG:-}" ]; then
-            echo "guiced.net publication not configured for this repository; existing deployment is unchanged."
+            if [[ "$GUICED_MAVEN_REQUIRED" == 'true' ]]; then
+              echo "::error::Configure GUICEDNET_PUBLISH_CONFIG to publish to maven.guiced.net."
+              exit 1
+            fi
+            echo "Optional guiced.net publication is disabled for this repository."
             exit 0
           fi
           umask 077
