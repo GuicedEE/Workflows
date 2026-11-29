@@ -119,14 +119,14 @@ jobs:
             [
               {
                 "id": "guicednet-releases",
-                "name": "GuicedEE public Maven releases",
+                "name": "Guiced public Maven releases",
                 "url": "https://maven.guiced.net/releases/",
                 "releases": { "enabled": "true" },
                 "snapshots": { "enabled": "false" }
               },
               {
                 "id": "guicednet-snapshots",
-                "name": "GuicedEE public Maven snapshots",
+                "name": "Guiced public Maven snapshots",
                 "url": "https://maven.guiced.net/snapshots/",
                 "releases": { "enabled": "false" },
                 "snapshots": { "enabled": "true" }
