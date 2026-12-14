@@ -218,9 +218,51 @@ jobs:
       - name: Verify
         run: mvn -B verify --file ${{ env.EFFECTIVE_BASE_DIR }}pom.xml -U -Pcoverage
 
+      - name: Verify automatic SonarCloud quality gate
+        if: ${{ inputs.sonarProjectName != '' && inputs.sonarOrganization != '' && vars.SONAR_AUTOMATIC_PROJECT == inputs.sonarProjectName }}
+        timeout-minutes: 7
+        env:
+          PROJECT: ${{ inputs.sonarProjectName }}
+          ORGANIZATION: ${{ inputs.sonarOrganization }}
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: python
+        run: |
+          import json, os, time, urllib.parse, urllib.request
+
+          def sonar(route, **params):
+              url = "https://sonarcloud.io/api/" + route + "?" + urllib.parse.urlencode(params)
+              with urllib.request.urlopen(url, timeout=15) as response:
+                  return json.load(response)
+
+          project = os.environ["PROJECT"]
+          revision = os.environ["REVISION"]
+          pr = os.environ.get("PR_NUMBER")
+          info = sonar("navigation/component", component=project)
+          if info.get("organization") != os.environ["ORGANIZATION"] or not info.get("autoscanEnabled"):
+              raise SystemExit("Automatic analysis is not enabled for the expected organization and project")
+          for attempt in range(30):
+              if pr:
+                  rows = sonar("project_pull_requests/list", project=project)["pullRequests"]
+                  match = next((r for r in rows if str(r["key"]) == pr and r.get("commit") == revision), None)
+                  status = match["status"]["qualityGateStatus"] if match else None
+              else:
+                  rows = sonar("project_analyses/search", project=project, branch=os.environ["GITHUB_REF_NAME"], ps=100)["analyses"]
+                  match = next((r for r in rows if r.get("revision") == revision), None)
+                  status = sonar("qualitygates/project_status", analysisId=match["key"])["projectStatus"]["status"] if match else None
+              if status:
+                  print(f"SonarCloud {project} at {revision} quality gate {status}")
+                  if status != "OK":
+                      raise SystemExit("Automatic quality gate failed")
+                  break
+              time.sleep(10)
+          else:
+              raise SystemExit("No automatic quality gate for this revision")
+
+
       - name: SonarCloud analyze
         uses: SonarSource/sonarqube-scan-action@299e4b793aaa83bf2aba7c9c14bedbb485688ec4 # v7
-        if: ${{ inputs.sonarProjectName != '' && inputs.sonarOrganization != '' && (github.event_name == 'pull_request' || github.event_name == 'push'  || github.event_name == 'workflow_dispatch' ) }}
+        if: ${{ inputs.sonarProjectName != '' && inputs.sonarOrganization != '' && vars.SONAR_AUTOMATIC_PROJECT != inputs.sonarProjectName && (github.event_name == 'pull_request' || github.event_name == 'push'  || github.event_name == 'workflow_dispatch' ) }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
