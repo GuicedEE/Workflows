@@ -100,11 +100,24 @@ jobs:
       matrix:
         java-version: [ 25 ]
     name: ${{ inputs.name }} Builder
+    outputs:
+      coverage_verified: ${{ steps.coverage_receipt.outputs.verified }}
+    env:
+      COVERAGE_ENABLED: ${{ inputs.sonarProjectName != '' && inputs.sonarOrganization != '' }}
+      COVERAGE_PROJECT: ${{ inputs.sonarProjectName }}
+      COVERAGE_ORGANIZATION: ${{ inputs.sonarOrganization }}
+      COVERAGE_AUTOMATIC: ${{ vars.SONAR_AUTOMATIC_PROJECT == inputs.sonarProjectName }}
     steps:
       - uses: actions/checkout@v6.0.2
         with:
           repository: ${{ inputs.repository || github.repository }}
           token: ${{ secrets.USER_TOKEN || github.token }}
+          # PR coverage must describe the same source commit SonarCloud decorates.
+          ref: >-
+            ${{ github.event_name == 'pull_request' && env.COVERAGE_ENABLED == 'true' &&
+                env.COVERAGE_AUTOMATIC != 'true' && (inputs.repository == '' || inputs.repository == github.repository) &&
+                github.event.pull_request.head.sha || '' }}
+          fetch-depth: ${{ env.COVERAGE_ENABLED == 'true' && env.COVERAGE_AUTOMATIC != 'true' && '0' || '1' }}
       - name: Set up Java
         uses: actions/setup-java@v4.2.1
         with:
@@ -219,8 +232,26 @@ jobs:
               }
             ]
 
+      - name: Check out coverage verifier
+        if: ${{ env.COVERAGE_ENABLED == 'true' }}
+        continue-on-error: true
+        uses: actions/checkout@v6.0.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .workflows-coverage
+          sparse-checkout: scripts/coverage
+          persist-credentials: false
+
+      - name: Record coverage build start
+        if: ${{ env.COVERAGE_ENABLED == 'true' }}
+        id: coverage_start
+        continue-on-error: true
+        run: python3 .workflows-coverage/scripts/coverage/receipt.py start
+
       - name: Verify
-        run: mvn -B verify --file ${{ env.EFFECTIVE_BASE_DIR }}pom.xml -U -Pcoverage
+        id: verify
+        run: mvn -B verify --file "${EFFECTIVE_BASE_DIR:-.}/pom.xml" -U -Pcoverage
 
       - name: Verify automatic SonarCloud quality gate
         if: ${{ inputs.sonarProjectName != '' && inputs.sonarOrganization != '' && vars.SONAR_AUTOMATIC_PROJECT == inputs.sonarProjectName }}
@@ -267,31 +298,37 @@ jobs:
       - name: SonarCloud analyze
         id: sonar_scan
         continue-on-error: ${{ inputs.reportSnapshotSonar && inputs.snapshotOnly && github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.skipDeploy != 'true' && inputs.publishToCentral != 'true' }}
-        uses: SonarSource/sonarqube-scan-action@299e4b793aaa83bf2aba7c9c14bedbb485688ec4 # v7
         if: ${{ inputs.sonarProjectName != '' && inputs.sonarOrganization != '' && vars.SONAR_AUTOMATIC_PROJECT != inputs.sonarProjectName && (github.event_name == 'pull_request' || github.event_name == 'push'  || github.event_name == 'workflow_dispatch' ) }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: >
-            -Dsonar.projectKey=${{ inputs.sonarProjectName }}
-            -Dsonar.organization=${{ inputs.sonarOrganization }}
-            -Dsonar.projectBaseDir=${{ env.EFFECTIVE_BASE_DIR }}
-            -Dsonar.language=java
-            -Dsonar.sources=src/main/java
-            -Dsonar.tests=src/test/java
-            -Dsonar.java.binaries=target/classes
-            -Dsonar.java.test.binaries=target/test-classes
-            -Dsonar.java.libraries=target/dependency/**/*.jar
-            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
-            -Dsonar.exclusions=**/src/test/**,**/target/**
-            -Dsonar.test.exclusions=**/src/test/**
+          COVERAGE_STATE: ${{ steps.coverage_start.outputs.state }}
+        run: python3 .workflows-coverage/scripts/coverage/receipt.py scan
 
       - name: Report snapshot scanner failure
         if: ${{ success() && steps.sonar_scan.outcome == 'failure' }}
         run: |
           echo "::warning::SonarCloud analysis failed. See the scanner step for details."
           echo "Maven verification passed. SonarCloud analysis failed for this snapshot." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record coverage receipt
+        id: coverage_receipt
+        if: ${{ !cancelled() && env.COVERAGE_ENABLED == 'true' }}
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          COVERAGE_STATE: ${{ steps.coverage_start.outputs.state }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          verifier=.workflows-coverage/scripts/coverage/receipt.py
+          if [ ! -f "$verifier" ]; then
+            echo '::error::Coverage reporting failed because the verifier checkout is unavailable.'
+            exit 1
+          fi
+          python3 "$verifier" check
 
       - name: Deploy to GitHub Packages
         if: ${{ !inputs.snapshotOnly && inputs.skipDeploy != 'true' && inputs.publishToCentral != 'true' && env.GUICED_MAVEN != 'true' }}
@@ -428,4 +465,22 @@ jobs:
           else
             gh release create "$TAG" --title "Release $VERSION" --notes "Initial release $VERSION"
           fi
+
+  coverage:
+    name: ${{ inputs.name }} Coverage
+    needs: build
+    if: ${{ !cancelled() && needs.build.result != 'skipped' && inputs.sonarProjectName != '' && inputs.sonarOrganization != '' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require a verified coverage receipt
+        env:
+          COVERAGE_VERIFIED: ${{ needs.build.outputs.coverage_verified }}
+        shell: python
+        run: |
+          import os
+          if os.environ["COVERAGE_VERIFIED"] != "true":
+              print("::error::Coverage reporting failed. See Record coverage receipt in the builder job.")
+              raise SystemExit(1)
+          print("JaCoCo coverage receipt verified. See the builder job summary.")
 
