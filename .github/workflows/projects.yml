@@ -25,6 +25,10 @@ on:
         description: 'Publish only Maven snapshots to maven.guiced.net on a mainline push'
         type: boolean
         default: false
+      reportSnapshotSonar:
+        description: 'Report scanner failures separately on verified master snapshots'
+        type: boolean
+        default: false
       publishToCentral:
         description: 'Whether or not to publish to the central repository'
         required: false
@@ -261,6 +265,8 @@ jobs:
 
 
       - name: SonarCloud analyze
+        id: sonar_scan
+        continue-on-error: ${{ inputs.reportSnapshotSonar && inputs.snapshotOnly && github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.skipDeploy != 'true' && inputs.publishToCentral != 'true' }}
         uses: SonarSource/sonarqube-scan-action@299e4b793aaa83bf2aba7c9c14bedbb485688ec4 # v7
         if: ${{ inputs.sonarProjectName != '' && inputs.sonarOrganization != '' && vars.SONAR_AUTOMATIC_PROJECT != inputs.sonarProjectName && (github.event_name == 'pull_request' || github.event_name == 'push'  || github.event_name == 'workflow_dispatch' ) }}
         env:
@@ -280,6 +286,12 @@ jobs:
             -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
             -Dsonar.exclusions=**/src/test/**,**/target/**
             -Dsonar.test.exclusions=**/src/test/**
+
+      - name: Report snapshot scanner failure
+        if: ${{ success() && steps.sonar_scan.outcome == 'failure' }}
+        run: |
+          echo "::warning::SonarCloud analysis failed. See the scanner step for details."
+          echo "Maven verification passed. SonarCloud analysis failed for this snapshot." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deploy to GitHub Packages
         if: ${{ !inputs.snapshotOnly && inputs.skipDeploy != 'true' && inputs.publishToCentral != 'true' && env.GUICED_MAVEN != 'true' }}
