@@ -103,6 +103,8 @@ jobs:
     outputs:
       coverage_verified: ${{ steps.coverage_receipt.outputs.verified }}
     env:
+      # Keep local JaCoCo validation while self-hosted analysis is pending.
+      SONARCLOUD_PAUSED: 'true'
       COVERAGE_ENABLED: ${{ inputs.sonarProjectName != '' && inputs.sonarOrganization != '' }}
       COVERAGE_PROJECT: ${{ inputs.sonarProjectName }}
       COVERAGE_ORGANIZATION: ${{ inputs.sonarOrganization }}
@@ -129,6 +131,7 @@ jobs:
           gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           gpg-passphrase: GPG_PASSPHRASE
       - name: Cache SonarQube packages
+        if: ${{ env.SONARCLOUD_PAUSED != 'true' }}
         uses: actions/cache@v5.0.4
         with:
           path: ~/.sonar/cache
@@ -254,7 +257,7 @@ jobs:
         run: mvn -B verify --file "${EFFECTIVE_BASE_DIR:-.}/pom.xml" -U -Pcoverage
 
       - name: Verify automatic SonarCloud quality gate
-        if: ${{ inputs.sonarProjectName != '' && inputs.sonarOrganization != '' && vars.SONAR_AUTOMATIC_PROJECT == inputs.sonarProjectName }}
+        if: ${{ env.SONARCLOUD_PAUSED != 'true' && inputs.sonarProjectName != '' && inputs.sonarOrganization != '' && vars.SONAR_AUTOMATIC_PROJECT == inputs.sonarProjectName }}
         timeout-minutes: 7
         env:
           PROJECT: ${{ inputs.sonarProjectName }}
@@ -298,9 +301,9 @@ jobs:
       - name: SonarCloud analyze
         id: sonar_scan
         continue-on-error: ${{ inputs.reportSnapshotSonar && inputs.snapshotOnly && github.event_name == 'push' && github.ref == 'refs/heads/master' && inputs.skipDeploy != 'true' && inputs.publishToCentral != 'true' }}
-        if: ${{ inputs.sonarProjectName != '' && inputs.sonarOrganization != '' && vars.SONAR_AUTOMATIC_PROJECT != inputs.sonarProjectName && (github.event_name == 'pull_request' || github.event_name == 'push'  || github.event_name == 'workflow_dispatch' ) }}
+        if: ${{ env.SONARCLOUD_PAUSED != 'true' && inputs.sonarProjectName != '' && inputs.sonarOrganization != '' && vars.SONAR_AUTOMATIC_PROJECT != inputs.sonarProjectName && (github.event_name == 'pull_request' || github.event_name == 'push'  || github.event_name == 'workflow_dispatch' ) }}
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ env.SONARCLOUD_PAUSED != 'true' && secrets.SONAR_TOKEN || '' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COVERAGE_STATE: ${{ steps.coverage_start.outputs.state }}
         run: python3 .workflows-coverage/scripts/coverage/receipt.py scan
@@ -321,7 +324,7 @@ jobs:
           VERIFY_OUTCOME: ${{ steps.verify.outcome }}
           SCAN_OUTCOME: ${{ steps.sonar_scan.outcome }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ env.SONARCLOUD_PAUSED != 'true' && secrets.SONAR_TOKEN || '' }}
         run: |
           verifier=.workflows-coverage/scripts/coverage/receipt.py
           if [ ! -f "$verifier" ]; then

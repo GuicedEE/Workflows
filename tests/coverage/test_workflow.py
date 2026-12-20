@@ -167,6 +167,7 @@ class WorkflowCoverage(unittest.TestCase):
                 "PR_NUMBER": "42" if pr else "", "SONAR_TOKEN": SECRET, "GITHUB_TOKEN": SECRET,
                 "GITHUB_STEP_SUMMARY": str(root / "summary"), "GITHUB_OUTPUT": str(root / "output"),
                 "VERIFY_OUTCOME": "success", "COVERAGE_STATE": str(state),
+                "SONARCLOUD_PAUSED": "true" if scan == "paused" else "false",
                 "COVERAGE_AUTOMATIC": "true" if scan == "automatic" else "false",
             }
             cwd = Path.cwd()
@@ -176,8 +177,8 @@ class WorkflowCoverage(unittest.TestCase):
                       patch.object(receipt.subprocess, "run", side_effect=scanner_run),
                       patch.object(receipt, "sonar", side_effect=sonar), patch.object(receipt.time, "sleep"),
                       redirect_stdout(stdout)):
-                    outcome = "skipped" if scan == "automatic" else "success"
-                    if scan != "automatic":
+                    outcome = "skipped" if scan in ("automatic", "paused") else "success"
+                    if outcome != "skipped":
                         with patch.object(sys, "argv", shlex.split(STEPS["sonar_scan"]["run"])[1:]):
                             if receipt.main():
                                 outcome = "failure"
@@ -204,6 +205,19 @@ class WorkflowCoverage(unittest.TestCase):
                 else:
                     exec(require)
             return status, doc
+
+    def test_cloud_pause_preserves_local_checks(self):
+        self.assertEqual(JOBS["build"]["env"]["SONARCLOUD_PAUSED"], "true")
+        steps = {step.get("name"): step for step in JOBS["build"]["steps"]}
+        for name in ("Cache SonarQube packages", "Verify automatic SonarCloud quality gate", "SonarCloud analyze"):
+            self.assertIn("env.SONARCLOUD_PAUSED != 'true'", steps[name]["if"])
+        self.assertIn("env.SONARCLOUD_PAUSED != 'true'", STEPS["coverage_receipt"]["env"]["SONAR_TOKEN"])
+        with patch.object(receipt, "check_cloud", side_effect=AssertionError("unexpected cloud check")):
+            for base in self.builds:
+                status, doc = self.run_fixture(base, scan="paused")
+                self.assertEqual((status, doc["import"], doc["quality_gate"]), (0, "paused", "unavailable"))
+                for local in ("missing", "skipped", "stale"):
+                    self.assertEqual(self.run_fixture(base, local=local, scan="paused")[0], 1)
 
     def test_root_and_nested_real_maven_receipts(self):
         for base_dir in self.builds:

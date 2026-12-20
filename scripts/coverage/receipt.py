@@ -281,28 +281,7 @@ def processed_analysis(state, result, deadline):
     result["analysis_revision"] = analyzed
 
 
-def check(state, module):
-    project = os.environ["COVERAGE_PROJECT"]
-    result = {
-        "project_key": project, "xml_path": (module / REPORT).relative_to(Path.cwd()).as_posix(),
-        "verify_outcome": os.environ["VERIFY_OUTCOME"], "scanner_outcome": os.environ["SCAN_OUTCOME"],
-        "import": "unverified", "quality_gate": "unavailable",
-    }
-    failures = []
-    try:
-        build = json.loads((state / "build.json").read_text(encoding="utf-8"))
-        result["revision"] = build["revision"]
-        if result["verify_outcome"] != "success" or revision() != build["revision"]:
-            raise CoverageError("Maven verification did not succeed on the recorded revision.")
-        result["test_counts"] = test_counts(module, build["started_ns"])
-        if not result["test_counts"]["executed"]:
-            raise CoverageError("No tests ran. Maven test results are missing, stale or all skipped.")
-        result.update(jacoco_counts(module, build["started_ns"]))
-    except CoverageError as error:
-        failures.append(str(error))
-    except (OSError, ET.ParseError, ValueError, KeyError):
-        failures.append("Maven coverage evidence is unreadable or invalid.")
-
+def check_cloud(state, result, failures):
     try:
         if os.environ.get("COVERAGE_AUTOMATIC") == "true":
             raise CoverageError("SonarCloud automatic analysis does not import JaCoCo XML.")
@@ -333,6 +312,34 @@ def check(state, module):
         except (CoverageError, OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
             # Gate lookup is informational for CI scanner runs, as before.
             pass
+
+
+def check(state, module):
+    project = os.environ["COVERAGE_PROJECT"]
+    result = {
+        "project_key": project, "xml_path": (module / REPORT).relative_to(Path.cwd()).as_posix(),
+        "verify_outcome": os.environ["VERIFY_OUTCOME"], "scanner_outcome": os.environ["SCAN_OUTCOME"],
+        "import": "unverified", "quality_gate": "unavailable",
+    }
+    failures = []
+    try:
+        build = json.loads((state / "build.json").read_text(encoding="utf-8"))
+        result["revision"] = build["revision"]
+        if result["verify_outcome"] != "success" or revision() != build["revision"]:
+            raise CoverageError("Maven verification did not succeed on the recorded revision.")
+        result["test_counts"] = test_counts(module, build["started_ns"])
+        if not result["test_counts"]["executed"]:
+            raise CoverageError("No tests ran. Maven test results are missing, stale or all skipped.")
+        result.update(jacoco_counts(module, build["started_ns"]))
+    except CoverageError as error:
+        failures.append(str(error))
+    except (OSError, ET.ParseError, ValueError, KeyError):
+        failures.append("Maven coverage evidence is unreadable or invalid.")
+
+    if os.environ.get("SONARCLOUD_PAUSED") == "true":
+        result["import"] = "paused"
+    else:
+        check_cloud(state, result, failures)
 
     result["status"] = "failed" if failures else "verified"
     result["failures"] = failures
