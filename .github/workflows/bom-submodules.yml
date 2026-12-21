@@ -159,6 +159,25 @@ jobs:
                 }
               }
             ]
+          # Plugins resolve from pluginRepositories only. Central is built in; the Guiced
+          # flatten plugin is published only to maven.guiced.net.
+          plugin_repositories: >
+            [
+              {
+                "id": "guicednet-releases",
+                "name": "Guiced public Maven releases",
+                "url": "https://maven.guiced.net/releases/",
+                "releases": { "enabled": "true" },
+                "snapshots": { "enabled": "false" }
+              },
+              {
+                "id": "guicednet-snapshots",
+                "name": "Guiced public Maven snapshots",
+                "url": "https://maven.guiced.net/snapshots/",
+                "releases": { "enabled": "false" },
+                "snapshots": { "enabled": "true" }
+              }
+            ]
       - name: Cache Maven dependencies
         uses: actions/cache@v5.0.4
         with:

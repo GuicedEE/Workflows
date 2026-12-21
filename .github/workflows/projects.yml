@@ -234,6 +234,25 @@ jobs:
                 }
               }
             ]
+          # Plugins resolve from pluginRepositories only. Central is built in; the Guiced
+          # flatten plugin is published only to maven.guiced.net.
+          pluginRepositories: >
+            [
+              {
+                "id": "guicednet-releases",
+                "name": "Guiced public Maven releases",
+                "url": "https://maven.guiced.net/releases/",
+                "releases": { "enabled": "true" },
+                "snapshots": { "enabled": "false" }
+              },
+              {
+                "id": "guicednet-snapshots",
+                "name": "Guiced public Maven snapshots",
+                "url": "https://maven.guiced.net/snapshots/",
+                "releases": { "enabled": "false" },
+                "snapshots": { "enabled": "true" }
+              }
+            ]
 
       - name: Check out coverage verifier
         if: ${{ env.COVERAGE_ENABLED == 'true' }}
