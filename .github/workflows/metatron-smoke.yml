@@ -15,4 +15,6 @@ jobs:
           java -version
           python3 --version
           git --version
+          docker info >/dev/null
+          docker compose version
           sleep 30
