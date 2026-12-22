@@ -12,7 +12,9 @@ import time
 ORG = "GuicedEE"
 GROUP = 4
 LABEL = "metatron-guiced-ci"
-IMAGE = "ne1-metatron-runner:local"
+IMAGE = "guiced-metatron-runner:local"
+IMAGE_ID = "sha256:0816a5ac3369530d33849070e59c5c72c5e26309a45015a8cf155f9bd66da9e8"
+DIND = "docker@sha256:050be9f76fef6484506bdafa3ff56fe4632d37dbc0c6ae961cf85be06a89da1a"
 LIMIT = 10
 IDLE_SECONDS = 600
 ROOT = Path(__file__).resolve().parent
@@ -46,6 +48,30 @@ def count_queued():
 
 def start():
     name = f"guiced-ci-{os.urandom(8).hex()}"
+    sidecar = name + "-docker"
+    subprocess.run(DOCKER + [
+        "run", "-d", "--rm", "--name", sidecar, "--privileged", "--memory=1g",
+        "-e", "DOCKER_TLS_CERTDIR=",
+        "-e", "DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS=-p 127.0.0.1:2375:2375/tcp",
+        DIND, "dockerd", "--host=unix:///run/user/1000/docker.sock",
+        "--host=tcp://0.0.0.0:2375", "--tls=false"
+    ], check=True, stdout=subprocess.DEVNULL, timeout=60)
+    try:
+        return start_runner(name, sidecar)
+    except Exception:
+        subprocess.run(DOCKER + ["rm", "-f", sidecar], capture_output=True, timeout=30)
+        raise
+
+
+def start_runner(name, sidecar):
+    for _ in range(30):
+        if not subprocess.run(DOCKER + ["exec", sidecar, "docker", "-H",
+                                       "tcp://127.0.0.1:2375", "info"],
+                              capture_output=True, timeout=10).returncode:
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("Docker sidecar unavailable")
     registration = api(f"orgs/{ORG}/actions/runners/generate-jitconfig", {
         "name": name, "runner_group_id": GROUP, "labels": [LABEL], "work_folder": "_work"
     })
@@ -54,7 +80,11 @@ def start():
         raise ValueError("Unexpected runner configuration")
     args = DOCKER + ["run", "--rm", "-i", "--init", "--name", name,
                      "--user", "runner", "--pull=never", "--security-opt=no-new-privileges=true",
-                     "--cap-drop=ALL", "--cpus=3", "--memory=3g", "--memory-swap=3g",
+                     "--cap-drop=ALL", "--network=container:" + sidecar,
+                     "-e", "DOCKER_HOST=tcp://127.0.0.1:2375",
+                     "-e", "TESTCONTAINERS_HOST_OVERRIDE=127.0.0.1",
+                     "-e", "TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/run/user/1000/docker.sock",
+                     "--cpus=3", "--memory=3g", "--memory-swap=3g",
                      "--pids-limit=512", "--entrypoint", "/bin/bash", IMAGE, "-ec",
                      'IFS= read -r config; test -n "$config"; exec ./run.sh --jitconfig "$config"']
     process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
@@ -62,7 +92,7 @@ def start():
     process.stdin.write(config + "\n")
     process.stdin.close()
     print("Started", name, flush=True)
-    return process
+    return process, sidecar
 
 
 def retire_idle(runner):
@@ -92,16 +122,25 @@ def main():
     if group["name"] != LABEL or group["visibility"] != "all" or not group["allows_public_repositories"]:
         raise RuntimeError("Unexpected Guiced runner group")
     image = json.loads(subprocess.check_output(DOCKER + ["image", "inspect", IMAGE]))[0]
-    if image["Config"]["User"] != "runner":
+    if image["Id"] != IMAGE_ID or image["Config"]["User"] != "runner":
         raise RuntimeError("Unexpected runner image")
     children = []
     idle_since = {}
     while not (ROOT / "stop").exists():
         try:
-            children = [child for child in children if child.poll() is None]
+            running = []
+            for child, sidecar in children:
+                if child.poll() is None:
+                    running.append((child, sidecar))
+                else:
+                    subprocess.run(DOCKER + ["rm", "-f", sidecar], capture_output=True, timeout=30)
+            children = running
             active = api(f"orgs/{ORG}/actions/runner-groups/{GROUP}/runners?per_page=100")["runners"]
             containers = set(subprocess.check_output(
                 DOCKER + ["ps", "--format", "{{.Names}}"], text=True, timeout=30).splitlines())
+            for name in containers:
+                if name.startswith("guiced-ci-") and name.endswith("-docker") and name[:-7] not in containers:
+                    subprocess.run(DOCKER + ["rm", "-f", name], capture_output=True, timeout=30)
             for runner in active[:]:
                 if (runner["name"].startswith("guiced-ci-") and runner["status"] == "offline"
                         and not runner["busy"] and runner["name"] not in containers):

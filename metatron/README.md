@@ -10,5 +10,5 @@ The scheduled task starts the controller at sign-in and retries every five
 minutes. A stop file beside pool.py prevents new runners. Existing jobs
 finish independently. Check pool.log and GitHub runner group 4 for status.
 The pool retires orphaned offline runners and idle runners after ten minutes.
-The runner image provides Java, Python and Git. Workloads requiring a Docker
-daemon need an isolated Docker service before routing them to this pool.
+Each runner gets an isolated rootless Docker sidecar and Docker Compose.
+Build the image with Dockerfile in this directory before starting the pool.
