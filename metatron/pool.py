@@ -12,8 +12,8 @@ import time
 ORG = "GuicedEE"
 GROUP = 4
 LABEL = "metatron-guiced-ci"
-IMAGE = "guiced-metatron-runner:v2"
-IMAGE_ID = "sha256:048dad7f81f2ce3308bc036bd0a313a5a213cd5c8f5dca3c94a95937829a1e96"
+IMAGE = "guiced-metatron-runner:v3"
+IMAGE_ID = "sha256:dacb1794788aba115a326752f3c5ecf2e6e088203d7922b5026b44ae40ebd7d6"
 DIND = "docker@sha256:050be9f76fef6484506bdafa3ff56fe4632d37dbc0c6ae961cf85be06a89da1a"
 LIMIT = 10
 IDLE_SECONDS = 600
