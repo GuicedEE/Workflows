@@ -6,6 +6,11 @@ through GUICED_CI_RUNNER=ubuntu-latest. The controller uses the signed-in
 Metatron account's GitHub CLI and Docker Desktop. It does not share the NE1 or
 Dark Factory runner groups.
 
+The organization variable selects the default for participating repositories.
+A repository variable with the same name overrides it. ProNexaSuite has a
+repository-level setting, so change that setting separately when selecting
+GitHub-hosted runners for that repository.
+
 The scheduled task starts the controller at sign-in and retries every five
 minutes. A stop file beside pool.py prevents new runners. Existing jobs
 finish independently. Check pool.log and GitHub runner group 4 for status.
