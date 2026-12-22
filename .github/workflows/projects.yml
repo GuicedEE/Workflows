@@ -92,7 +92,7 @@ jobs:
       (github.event_name == 'push' && !github.event.deleted && github.repository_owner == 'GuicedEE' &&
        (github.ref == 'refs/heads/main' ||
         (github.ref == 'refs/heads/master' && github.event.repository.default_branch == 'master')))
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.GUICED_CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: write
       packages: write
@@ -492,7 +492,7 @@ jobs:
     name: ${{ inputs.name }} Coverage
     needs: build
     if: ${{ !cancelled() && needs.build.result != 'skipped' && inputs.sonarProjectName != '' && inputs.sonarOrganization != '' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.GUICED_CI_RUNNER || 'ubuntu-latest' }}
     permissions: {}
     steps:
       - name: Require a verified coverage receipt

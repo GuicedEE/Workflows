@@ -49,7 +49,7 @@ env:
   GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.GUICED_CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       packages: write
