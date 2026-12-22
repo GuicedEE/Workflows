@@ -41,9 +41,9 @@ def queued(repo):
 
 
 def count_queued():
-    repos = api(f"orgs/{ORG}/repos?per_page=100&type=all")
+    repos = api(f"orgs/{ORG}/actions/runner-groups/{GROUP}/repositories?per_page=100")["repositories"]
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-        return sum(pool.map(queued, [r["name"] for r in repos if not r["archived"]]))
+        return sum(pool.map(queued, [r["name"] for r in repos if r["private"] and not r["archived"]]))
 
 
 def start():
@@ -119,7 +119,7 @@ def main():
         print("Another GuicedEE pool controller is running", flush=True)
         return
     group = api(f"orgs/{ORG}/actions/runner-groups/{GROUP}")
-    if group["name"] != LABEL or group["visibility"] != "all" or not group["allows_public_repositories"]:
+    if group["name"] != LABEL or group["visibility"] != "selected" or group["allows_public_repositories"]:
         raise RuntimeError("Unexpected Guiced runner group")
     image = json.loads(subprocess.check_output(DOCKER + ["image", "inspect", IMAGE]))[0]
     if image["Id"] != IMAGE_ID or image["Config"]["User"] != "runner":

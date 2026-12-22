@@ -18,3 +18,8 @@ The pool retires orphaned offline runners and idle runners after ten minutes.
 Each runner gets an isolated rootless Docker sidecar, Docker Compose, the native
 build tools, and Azure CLI with the Container Apps extension.
 Build the image with Dockerfile in this directory before starting the pool.
+
+Security: the runner group is restricted to selected private repositories and
+public repositories are disabled. Public-repository jobs use GitHub-hosted
+runners. Only add private repositories whose contributors and workflow changes
+are trusted; disposable containers are not a complete isolation boundary.
