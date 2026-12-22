@@ -43,7 +43,7 @@ def queued(repo):
 def count_queued():
     repos = api(f"orgs/{ORG}/actions/runner-groups/{GROUP}/repositories?per_page=100")["repositories"]
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-        return sum(pool.map(queued, [r["name"] for r in repos if r["private"] and not r["archived"]]))
+        return sum(pool.map(queued, [r["name"] for r in repos if r["private"] and not r.get("archived", False)]))
 
 
 def start():
