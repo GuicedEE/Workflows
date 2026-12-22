@@ -17,4 +17,6 @@ jobs:
           git --version
           docker info >/dev/null
           docker compose version
+          az version >/dev/null
+          az extension show --name containerapp >/dev/null
           sleep 30
