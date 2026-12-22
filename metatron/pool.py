@@ -1,6 +1,7 @@
 """Launch one-job GuicedEE runners on Metatron when Actions jobs are queued."""
 import concurrent.futures
 import json
+import msvcrt
 import os
 from pathlib import Path
 import re
@@ -80,6 +81,13 @@ def retire_idle(runner):
 def main():
     if socket.gethostname().casefold() != "metatron" or os.environ.get("DOCKER_HOST"):
         raise RuntimeError("Expected local Metatron Docker")
+    lock = (ROOT / "pool.lock").open("a+b")
+    lock.seek(0)
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        print("Another GuicedEE pool controller is running", flush=True)
+        return
     group = api(f"orgs/{ORG}/actions/runner-groups/{GROUP}")
     if group["name"] != LABEL or group["visibility"] != "all" or not group["allows_public_repositories"]:
         raise RuntimeError("Unexpected Guiced runner group")
